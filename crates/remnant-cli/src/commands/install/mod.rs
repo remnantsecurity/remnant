@@ -3,8 +3,8 @@
 //! This module owns the CLI-facing `install` command boundary: resolving the
 //! full dependency tree via npm itself, fetching and inspecting every resolved
 //! package in-process via `remnant-core`, deciding whether to proceed, and
-//! materializing via `npm ci` only when cleared or when the user accepts the
-//! risk. Dry runs stop before materialization. See
+//! materializing via `npm ci` only when every resolved package is admitted.
+//! Dry runs stop before materialization. See
 //! `docs/decisions/0051-proactive-install-inspection-architecture.md`.
 
 mod decision;
@@ -19,10 +19,10 @@ pub enum InstallOutcome {
     /// dependency tree (e.g. a version that doesn't exist) — no admission
     /// decision was made because there was nothing to inspect yet.
     ResolutionFailed { npm_exit_code: i32 },
-    /// Enforce mode: at least one resolved package did not clear inspection.
-    /// `npm ci` never ran.
+    /// Default (non-dry-run) mode: at least one resolved package did not clear
+    /// inspection. `npm ci` never ran.
     Blocked,
-    /// Cleared (or `--accept-risk`) and `npm ci` ran; carries its exit code.
+    /// Every resolved package was admitted and `npm ci` ran; carries its exit code.
     Proceeded { npm_exit_code: i32 },
     /// `--dry-run` completed inspection without running `npm ci`.
     DryRunCompleted { all_admitted: bool },
@@ -98,19 +98,14 @@ pub fn format_error_summary(error: &InstallError) -> Vec<String> {
     }
 }
 
-/// Runs `npm install <args> --package-lock-only` to resolve the full
+/// Runs `npm install --package-lock-only <package specs>` to resolve the full
 /// dependency tree, fetches and inspects every resolved package in-process,
-/// and materializes the install via `npm ci` only if every package clears or
-/// `accept_risk` is set. `dry_run` reports the same non-admitted packages but
-/// never runs `npm ci`; enforce mode (the default) aborts before `npm ci` when
-/// any package is not admitted.
-pub fn run(
-    accept_risk: bool,
-    dry_run: bool,
-    npm_args: Vec<String>,
-) -> Result<InstallOutcome, InstallError> {
+/// and materializes the install via `npm ci` only if every package is admitted.
+/// `dry_run` reports the same non-admitted packages but never runs `npm ci`;
+/// the default mode aborts before `npm ci` when any package is not admitted.
+pub fn run(dry_run: bool, package_specs: Vec<String>) -> Result<InstallOutcome, InstallError> {
     let resolve_status =
-        npm::run_npm_resolve(npm_args).map_err(InstallError::NpmResolveSpawnFailed)?;
+        npm::run_npm_resolve(package_specs).map_err(InstallError::NpmResolveSpawnFailed)?;
 
     if !resolve_status.success() {
         return Ok(InstallOutcome::ResolutionFailed {
@@ -135,24 +130,23 @@ pub fn run(
 
     let verdicts = runtime.block_on(verdict::inspect_resolved_packages(&fetcher, &packages));
 
-    let non_blocking = accept_risk || dry_run;
     for package_verdict in &verdicts {
-        if let Some(line) = decision::format_verdict_line(package_verdict, !non_blocking) {
+        if let Some(line) = decision::format_verdict_line(package_verdict, dry_run) {
             println!("{line}");
         }
     }
-    println!("{}", decision::format_summary_line(&verdicts, non_blocking));
+    println!("{}", decision::format_summary_line(&verdicts, dry_run));
 
-    match decision::decide(&verdicts, non_blocking) {
+    if dry_run {
+        let all_admitted = verdicts
+            .iter()
+            .all(|verdict| verdict.category == verdict::VerdictCategory::Admitted);
+        return Ok(InstallOutcome::DryRunCompleted { all_admitted });
+    }
+
+    match decision::decide(&verdicts) {
         decision::InstallDecision::Abort => Ok(InstallOutcome::Blocked),
         decision::InstallDecision::Proceed => {
-            if dry_run {
-                let all_admitted = verdicts
-                    .iter()
-                    .all(|verdict| verdict.category == verdict::VerdictCategory::Admitted);
-                return Ok(InstallOutcome::DryRunCompleted { all_admitted });
-            }
-
             let ci_status = npm::run_npm_ci().map_err(InstallError::NpmMaterializeSpawnFailed)?;
             Ok(InstallOutcome::Proceeded {
                 npm_exit_code: ci_status.code().unwrap_or(1),

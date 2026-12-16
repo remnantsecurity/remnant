@@ -1,6 +1,6 @@
 [package]
 name = "remnant-cli"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Deterministic package artifact admission for local and CI supply-chain checks."

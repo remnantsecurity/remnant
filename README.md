@@ -35,7 +35,7 @@ The artifact is the source of truth. A package should pass because the bytes tha
 The current release, v0.3.0, provides two CLI commands and a GitHub Action built on the same inspection engine:
 
 - **`remnant inspect`** examines an npm `.tgz` already on disk. It performs read-only, offline inspection and emits human-readable or JSON results with deterministic exit codes.
-- **`remnant install`** resolves a complete npm dependency tree, fetches and verifies each independently resolved package artifact, inspects the tree, and runs `npm ci` only after every package is admitted. `--dry-run` reports the same findings without installing; `--accept-risk` makes an explicit decision to continue after findings are reported.
+- **`remnant install`** resolves a complete npm dependency tree, fetches and verifies each independently resolved package artifact, inspects the tree, and runs `npm ci` only after every package is admitted. `--dry-run` reports the same findings and never runs `npm ci`.
 - **GitHub Action** (`remnant-inspect`) applies the same artifact checks in CI.
 
 Before policy evaluation, each inspected artifact must pass bounded archive and metadata parsing. Remnant rejects unsafe paths, duplicate normalized paths, links and unsupported entry types, malformed metadata, and inputs that exceed documented resource limits. During `remnant install`, it also blocks when downloaded bytes do not match the lockfile integrity value or when integrity cannot be established. It does not extract an archive to inspect it or execute package-controlled code.
@@ -120,19 +120,13 @@ Add a new dependency the same way you would with `npm install <package>`. Remnan
 remnant install husky
 ```
 
-Report findings but proceed anyway, consciously accepting the risk (`npm ci` still runs):
-
-```bash
-remnant install --accept-risk
-```
-
-Preview findings without installing anything at all (`npm ci` never runs):
+Preview findings without running `npm ci`, so nothing is installed into `node_modules`:
 
 ```bash
 remnant install --dry-run
 ```
 
-`--accept-risk` and `--dry-run` are mutually exclusive. In enforce mode (the default), a single non-admitted package aborts before `npm ci` ever runs, and nothing gets written to `node_modules`. Under `--accept-risk`, every non-admitted package is reported, but `npm ci` still runs regardless. This does not suppress whatever risk was found; it only tells you about it. Under `--dry-run`, every non-admitted package is reported and `npm ci` never runs at all.
+In enforce mode (the default), a single non-admitted package aborts before `npm ci` ever runs, and nothing gets written to `node_modules`. Under `--dry-run`, every non-admitted package is reported and `npm ci` never runs at all. A dry run still resolves the tree with `npm install --package-lock-only` first, so it does not promise to leave your project's files unchanged.
 
 Example enforce-mode output when a package with an install hook is in the tree:
 
@@ -142,7 +136,7 @@ remnant: blocked some-package@1.2.3: blocked_policy [install-scripts-disallowed]
 remnant: analyzed 42 package(s), 41 admitted, 1 blocked
 ```
 
-The same package under `--accept-risk` or `--dry-run`:
+The same package under `--dry-run`:
 
 ```text
 remnant: inspecting 42 package(s)
@@ -168,7 +162,6 @@ Remnant does not read npm's configuration: it does not inherit `registry` or sco
 cargo run -- inspect example.tgz
 cargo run -- inspect --json example.tgz
 cargo run -- install
-cargo run -- install --accept-risk
 cargo run -- install --dry-run
 ```
 
@@ -242,22 +235,22 @@ Alongside those bounds, archive traversal enforces:
 
 | Exit code | Meaning |
 |--:|---|
-| `0` | `npm ci` completed successfully (default enforce mode or `--accept-risk`), or every resolved package would have been admitted under `--dry-run`. |
-| `1` | Remnant couldn't complete resolution or inspection at all (npm not on `PATH`, lockfile unreadable or unparseable, upstream registry misconfigured), reported with an `error: ...` line on stderr. This code also covers the underlying `npm install --package-lock-only` process, or `npm ci` under default/`--accept-risk`, exiting non-zero itself, in which case that exit code is passed through unchanged rather than reinterpreted. Consult [npm's own CLI documentation](https://docs.npmjs.com/cli/v10/commands/npm) for what a given npm failure means. |
-| `2` | Enforce mode (the default) blocked the install: at least one resolved package did not clear inspection, and `npm ci` never ran. Under `--dry-run`, this instead means at least one resolved package would not have cleared inspection; `npm ci` still never ran. See Verdict Categories below for what each category means. Never returned under `--accept-risk`, which always defers to `npm ci`'s own exit code regardless of findings. |
+| `0` | `npm ci` completed successfully after every resolved package was admitted, or every resolved package would have been admitted under `--dry-run`. |
+| `1` | Remnant couldn't complete resolution or inspection at all (npm not on `PATH`, lockfile unreadable or unparseable, upstream registry misconfigured), reported with an `error: ...` line on stderr. This code also covers the underlying `npm install --package-lock-only` process, or `npm ci` in enforce mode, exiting non-zero itself, in which case that exit code is passed through unchanged rather than reinterpreted. Consult [npm's own CLI documentation](https://docs.npmjs.com/cli/v10/commands/npm) for what a given npm failure means. |
+| `2` | Enforce mode (the default) blocked the install: at least one resolved package did not clear inspection, and `npm ci` never ran. Under `--dry-run`, this instead means at least one resolved package would not have cleared inspection; `npm ci` still never ran. See Verdict Categories below for what each category means. Also returned when the command line itself is rejected during argument parsing, before any resolution or inspection: Remnant prints an `error:` line on stderr, prints nothing on stdout, and npm never runs. This case is distinguishable from an admission result because no verdict or summary lines are printed. |
 
 This makes Remnant suitable for CI admission workflows where malformed artifacts, npm's own failures, and policy failures all need different handling.
 
 ## Verdict Categories
 
-Every non-admitted package in `remnant install`'s output is tagged with a category, printed as `remnant: blocked <name>@<version>: <category> [<rule-ids>]` (enforce mode, the default) or `remnant: flagged <name>@<version>: <category> [<rule-ids>]` (`--accept-risk` or `--dry-run`):
+Every non-admitted package in `remnant install`'s output is tagged with a category, printed as `remnant: blocked <name>@<version>: <category> [<rule-ids>]` (enforce mode, the default) or `remnant: flagged <name>@<version>: <category> [<rule-ids>]` (`--dry-run`):
 
 | Category | Meaning |
 |---|---|
 | `blocked_policy` | The package's `package.json` or archive contents tripped one of the policy rules below. The specific rule ID(s) are in the trailing `[...]`. |
 | `blocked_integrity` | The fetched tarball's bytes didn't match the version pinned in your lockfile, or no integrity hash was available to check against at all. |
 | `blocked_parse` | The tarball failed archive-safety validation (unsafe path, a resource limit exceeded, a duplicate archive entry; see Known Limitations) or its `package.json` failed to parse. |
-| `error` | Inspection couldn't complete. This can be a transient failure (a network fetch failed or, for a lockfile entry missing `resolved` metadata, the fallback registry lookup failed), but it can also mean Remnant refused to fetch a tarball URL that was not an admissible HTTPS URL for the configured upstream registry authority (see [Upstream registry](#upstream-registry)). Not a judgment about the package's own content. Repeated errors should be investigated, including your registry configuration and lockfile metadata, rather than simply retried. Do not use `--accept-risk` merely to bypass such a refusal: `npm ci` may independently use the rejected lockfile URL. |
+| `error` | Inspection couldn't complete. This can be a transient failure (a network fetch failed or, for a lockfile entry missing `resolved` metadata, the fallback registry lookup failed), but it can also mean Remnant refused to fetch a tarball URL that was not an admissible HTTPS URL for the configured upstream registry authority (see [Upstream registry](#upstream-registry)). Not a judgment about the package's own content. Repeated errors should be investigated, including your registry configuration and lockfile metadata, rather than simply retried. In enforce mode, Remnant does not run `npm ci` after such a refusal. |
 
 ### Policy Rules
 

@@ -15,6 +15,8 @@ In this package, `tests/` is used for end-to-end CLI behavior because it is Carg
   - It checks deterministic JSON report fields, exit codes, and stderr behavior for successful inspection, policy failure, and archive intake failure.
 - `inspect_human.rs` runs `remnant inspect` without `--json`.
   - It checks structured human-readable stderr formatting for inspection errors.
+- `install_cli.rs` runs `remnant install` with `PATH` and the working directory set to a newly created empty directory, so npm can never start and no network request is made.
+  - It checks that the removed risk-override option and every other unsupported option-shaped argument, including one after `--` and a bare `-`, are rejected during argument parsing with exit code `2`, and that package specifications and `--dry-run` (before or after a package specification) still reach command orchestration.
 
 ## Safety Notes
 
