@@ -23,12 +23,10 @@ enum Commands {
         path: PathBuf,
     },
     Install {
-        #[arg(long, conflicts_with = "dry_run")]
-        accept_risk: bool,
-        #[arg(long, conflicts_with = "accept_risk")]
+        #[arg(long)]
         dry_run: bool,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        npm_args: Vec<String>,
+        #[arg(value_parser = parse_package_spec)]
+        package_specs: Vec<String>,
     },
 }
 
@@ -38,10 +36,19 @@ fn main() {
     match cli.command {
         Commands::Inspect { json, path } => run_inspect(json, path),
         Commands::Install {
-            accept_risk,
             dry_run,
-            npm_args,
-        } => run_install(accept_risk, dry_run, npm_args),
+            package_specs,
+        } => run_install(dry_run, package_specs),
+    }
+}
+
+fn parse_package_spec(argument: &str) -> Result<String, String> {
+    if argument.starts_with('-') {
+        Err(String::from(
+            "unsupported install option; only documented Remnant options are accepted",
+        ))
+    } else {
+        Ok(argument.to_owned())
     }
 }
 
@@ -74,8 +81,8 @@ fn run_inspect(json: bool, path: PathBuf) {
     }
 }
 
-fn run_install(accept_risk: bool, dry_run: bool, npm_args: Vec<String>) {
-    match commands::install::run(accept_risk, dry_run, npm_args) {
+fn run_install(dry_run: bool, package_specs: Vec<String>) {
+    match commands::install::run(dry_run, package_specs) {
         Ok(outcome) => {
             let exit_code = outcome.exit_code();
 

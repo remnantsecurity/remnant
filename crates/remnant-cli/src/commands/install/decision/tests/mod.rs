@@ -4,30 +4,34 @@ use super::*;
 fn proceeds_when_all_verdicts_are_admitted() {
     let verdicts = vec![package_verdict(VerdictCategory::Admitted)];
 
-    assert_eq!(decide(&verdicts, false), InstallDecision::Proceed);
+    assert_eq!(decide(&verdicts), InstallDecision::Proceed);
 }
 
 #[test]
-fn aborts_when_any_verdict_is_blocked_in_enforce_mode() {
-    let verdicts = vec![
-        package_verdict(VerdictCategory::Admitted),
-        package_verdict(VerdictCategory::BlockedPolicy),
-    ];
+fn aborts_when_any_verdict_is_not_admitted() {
+    for category in [
+        VerdictCategory::BlockedIntegrity,
+        VerdictCategory::BlockedPolicy,
+        VerdictCategory::BlockedParse,
+        VerdictCategory::Error,
+    ] {
+        let verdicts = vec![
+            package_verdict(VerdictCategory::Admitted),
+            package_verdict(category),
+        ];
 
-    assert_eq!(decide(&verdicts, false), InstallDecision::Abort);
-}
-
-#[test]
-fn proceeds_in_non_blocking_mode_even_with_blocked_verdicts() {
-    let verdicts = vec![package_verdict(VerdictCategory::BlockedPolicy)];
-
-    assert_eq!(decide(&verdicts, true), InstallDecision::Proceed);
+        assert_eq!(
+            decide(&verdicts),
+            InstallDecision::Abort,
+            "{category:?} alongside an admitted verdict should abort"
+        );
+    }
 }
 
 #[test]
 fn returns_none_for_admitted_verdict_line() {
     assert_eq!(
-        format_verdict_line(&package_verdict(VerdictCategory::Admitted), true),
+        format_verdict_line(&package_verdict(VerdictCategory::Admitted), false),
         None
     );
 }
@@ -37,7 +41,7 @@ fn formats_enforced_block_line() {
     let verdict = policy_blocked_verdict();
 
     assert_eq!(
-        format_verdict_line(&verdict, true),
+        format_verdict_line(&verdict, false),
         Some(String::from(
             "remnant: blocked example@1.0.0: blocked_policy [install-scripts-disallowed]"
         ))
@@ -55,7 +59,7 @@ fn formats_multiple_finding_ids_with_comma_space_separator() {
     };
 
     assert_eq!(
-        format_verdict_line(&verdict, true),
+        format_verdict_line(&verdict, false),
         Some(String::from(
             "remnant: blocked example@1.0.0: blocked_policy [install-scripts-disallowed, suspicious-file-detected]"
         ))
@@ -63,11 +67,11 @@ fn formats_multiple_finding_ids_with_comma_space_separator() {
 }
 
 #[test]
-fn formats_non_blocking_flagged_line() {
+fn formats_dry_run_flagged_line() {
     let verdict = policy_blocked_verdict();
 
     assert_eq!(
-        format_verdict_line(&verdict, false),
+        format_verdict_line(&verdict, true),
         Some(String::from(
             "remnant: flagged example@1.0.0: blocked_policy [install-scripts-disallowed]"
         ))
@@ -88,7 +92,7 @@ fn summarizes_all_admitted_packages() {
 }
 
 #[test]
-fn summarizes_blocked_packages_in_enforce_mode() {
+fn summarizes_blocked_packages_outside_dry_run() {
     let verdicts = vec![
         package_verdict(VerdictCategory::Admitted),
         package_verdict(VerdictCategory::BlockedPolicy),
@@ -101,7 +105,7 @@ fn summarizes_blocked_packages_in_enforce_mode() {
 }
 
 #[test]
-fn summarizes_flagged_packages_in_non_blocking_mode() {
+fn summarizes_flagged_packages_in_dry_run() {
     let verdicts = vec![
         package_verdict(VerdictCategory::Admitted),
         package_verdict(VerdictCategory::BlockedPolicy),
@@ -123,7 +127,7 @@ fn escapes_control_characters_in_verdict_fields() {
         detail: String::new(),
     };
 
-    let line = format_verdict_line(&verdict, true).expect("blocked verdict should format");
+    let line = format_verdict_line(&verdict, false).expect("blocked verdict should format");
 
     assert!(line.contains(r"example\npackage"));
     assert!(line.contains(r"install\tscripts"));

@@ -9,9 +9,9 @@ fn resolve_args_default_to_bare_package_lock_only_install() {
 }
 
 #[test]
-fn resolve_args_prepend_install_and_package_lock_only_to_extra_args() {
+fn resolve_args_place_package_specs_after_fixed_install_options() {
     assert_eq!(
-        build_resolve_args(vec![String::from("esbuild")]),
-        vec!["install", "--package-lock-only", "esbuild"]
+        build_resolve_args(vec![String::from("esbuild"), String::from("husky")]),
+        vec!["install", "--package-lock-only", "esbuild", "husky"]
     );
 }

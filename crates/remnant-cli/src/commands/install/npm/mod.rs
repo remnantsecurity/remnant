@@ -9,14 +9,14 @@ pub enum NpmSpawnError {
     NpmSpawnFailed(io::Error),
 }
 
-pub fn build_resolve_args(npm_args: Vec<String>) -> Vec<String> {
+pub fn build_resolve_args(package_specs: Vec<String>) -> Vec<String> {
     let mut args = vec![String::from("install"), String::from("--package-lock-only")];
-    args.extend(npm_args);
+    args.extend(package_specs);
     args
 }
 
-pub fn run_npm_resolve(npm_args: Vec<String>) -> Result<ExitStatus, NpmSpawnError> {
-    run_npm(build_resolve_args(npm_args))
+pub fn run_npm_resolve(package_specs: Vec<String>) -> Result<ExitStatus, NpmSpawnError> {
+    run_npm(build_resolve_args(package_specs))
 }
 
 pub fn run_npm_ci() -> Result<ExitStatus, NpmSpawnError> {

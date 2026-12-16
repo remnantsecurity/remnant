@@ -9,11 +9,10 @@ pub enum InstallDecision {
     Abort,
 }
 
-pub fn decide(verdicts: &[PackageVerdict], non_blocking: bool) -> InstallDecision {
-    if non_blocking
-        || verdicts
-            .iter()
-            .all(|verdict| verdict.category == VerdictCategory::Admitted)
+pub fn decide(verdicts: &[PackageVerdict]) -> InstallDecision {
+    if verdicts
+        .iter()
+        .all(|verdict| verdict.category == VerdictCategory::Admitted)
     {
         InstallDecision::Proceed
     } else {
@@ -21,7 +20,7 @@ pub fn decide(verdicts: &[PackageVerdict], non_blocking: bool) -> InstallDecisio
     }
 }
 
-pub fn format_verdict_line(verdict: &PackageVerdict, enforced: bool) -> Option<String> {
+pub fn format_verdict_line(verdict: &PackageVerdict, dry_run: bool) -> Option<String> {
     if verdict.category == VerdictCategory::Admitted {
         return None;
     }
@@ -36,18 +35,18 @@ pub fn format_verdict_line(verdict: &PackageVerdict, enforced: bool) -> Option<S
         .collect::<Vec<_>>()
         .join(", ");
 
-    if enforced {
+    if dry_run {
         Some(format!(
-            "remnant: blocked {name}@{version}: {category} [{finding_ids}]"
+            "remnant: flagged {name}@{version}: {category} [{finding_ids}]"
         ))
     } else {
         Some(format!(
-            "remnant: flagged {name}@{version}: {category} [{finding_ids}]"
+            "remnant: blocked {name}@{version}: {category} [{finding_ids}]"
         ))
     }
 }
 
-pub fn format_summary_line(verdicts: &[PackageVerdict], non_blocking: bool) -> String {
+pub fn format_summary_line(verdicts: &[PackageVerdict], dry_run: bool) -> String {
     let total = verdicts.len();
     let admitted = verdicts
         .iter()
@@ -55,7 +54,7 @@ pub fn format_summary_line(verdicts: &[PackageVerdict], non_blocking: bool) -> S
         .count();
     let non_admitted = total - admitted;
 
-    if non_blocking {
+    if dry_run {
         format!("remnant: analyzed {total} package(s), {admitted} admitted, {non_admitted} flagged")
     } else {
         format!("remnant: analyzed {total} package(s), {admitted} admitted, {non_admitted} blocked")
